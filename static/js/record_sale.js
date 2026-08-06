@@ -16,14 +16,15 @@ async function loadData() {
         productsList = await productsRes.json();
         filteredProducts = [...productsList];
 
-        // Category datalist
+        // Category select
         const cats = [...new Set(productsList.map(p => p.category))].sort();
-        const catDL = document.getElementById('categoryFilterOptions');
-        catDL.innerHTML = '';
+        const catSelect = document.getElementById('categorySearch');
+        catSelect.innerHTML = '<option value="">-- All Categories --</option>';
         cats.forEach(c => {
             const opt = document.createElement('option');
             opt.value = c;
-            catDL.appendChild(opt);
+            opt.textContent = c;
+            catSelect.appendChild(opt);
         });
 
         rebuildProductDatalist(productsList);
@@ -52,9 +53,9 @@ async function loadData() {
 
 // ── CATEGORY FILTER ──
 function onCategoryFilter() {
-    const cat = document.getElementById('categorySearch').value.trim().toLowerCase();
+    const cat = document.getElementById('categorySearch').value;
     filteredProducts = cat
-        ? productsList.filter(p => p.category.toLowerCase().includes(cat))
+        ? productsList.filter(p => p.category === cat)
         : [...productsList];
     document.getElementById('productSearch').value = '';
     document.getElementById('selectedProductId').value = '';
@@ -115,20 +116,27 @@ function showVariantSelector(variants, product) {
     variants.forEach(v => {
         const opt = document.createElement('option');
         opt.value = v.variant_id;
-        opt.textContent = `${v.label}  (Stock: ${v.quantity_in_stock}  |  KSh${v.selling_price.toFixed(2)})`;
-        opt.dataset.stock         = v.quantity_in_stock;
-        opt.dataset.sellingPrice  = v.selling_price;
-        opt.dataset.buyingPrice   = v.buying_price;
-        opt.dataset.label         = v.label;
+        opt.textContent = `${v.label}  (Stock: ${v.quantity_in_stock}  |  KSh${parseFloat(v.selling_price).toFixed(2)})`;
+        opt.dataset.stock        = v.quantity_in_stock;
+        opt.dataset.sellingPrice = v.selling_price;
+        opt.dataset.buyingPrice  = v.buying_price;
+        opt.dataset.label        = v.label;
         select.appendChild(opt);
     });
 
-    // Update stock info when variant is chosen
+    // Show a prompt so user knows to pick a variant
+    document.getElementById('stockInfo').textContent =
+        `${variants.length} variant(s) available — select one below to see price and stock.`;
+
+    // Update stock info whenever a variant is chosen
     select.onchange = function() {
         const vOpt = this.options[this.selectedIndex];
         if (vOpt.value) {
             document.getElementById('stockInfo').textContent =
-                `${vOpt.dataset.label}  |  Stock: ${vOpt.dataset.stock}  |  KSh${parseFloat(vOpt.dataset.sellingPrice).toFixed(2)}`;
+                `${vOpt.dataset.label}  |  Stock: ${vOpt.dataset.stock}  |  Selling: KSh${parseFloat(vOpt.dataset.sellingPrice).toFixed(2)}  |  Buying: KSh${parseFloat(vOpt.dataset.buyingPrice).toFixed(2)}`;
+        } else {
+            document.getElementById('stockInfo').textContent =
+                `${variants.length} variant(s) available — select one below to see price and stock.`;
         }
         updatePreview();
     };
@@ -158,7 +166,6 @@ function addItemToCart() {
                  || productsList.find(p => p.product_id === productId);
     if (!product) { showError('Product not found. Please select again.'); return; }
 
-    // If product has variants, a variant must be selected
     const variantGroup = document.getElementById('variantGroup');
     const variantVisible = variantGroup && variantGroup.style.display !== 'none';
     if (variantVisible && !variantId) {
@@ -166,7 +173,6 @@ function addItemToCart() {
         return;
     }
 
-    // Get price and stock from variant or product
     let sellingPrice, buyingPrice, availableStock, displayName;
 
     if (variantId) {
@@ -182,7 +188,20 @@ function addItemToCart() {
         displayName    = product.product_name;
     }
 
-    // Check stock accounting for cart
+    // ── Discount: if sell-at price entered, calculate per-item discount ──
+    const sellAtRaw = document.getElementById('sellAtPrice').value;
+    let sellAtPrice = sellAtRaw !== '' ? parseFloat(sellAtRaw) : null;
+    let discountPerItem = 0;
+
+    if (sellAtPrice !== null) {
+        if (sellAtPrice < 0) { showError('Sell at price cannot be negative.'); return; }
+        if (sellAtPrice > sellingPrice) {
+            showError(`Sell at price (KSh${sellAtPrice.toFixed(2)}) is higher than the normal price (KSh${sellingPrice.toFixed(2)}). Leave blank to sell at normal price.`);
+            return;
+        }
+        discountPerItem = sellingPrice - sellAtPrice;
+    }
+
     const cartKey = variantId ? `v_${variantId}` : `p_${productId}`;
     const existing = cart.find(i => i.cartKey === cartKey);
     const alreadyInCart = existing ? existing.quantity : 0;
@@ -197,6 +216,8 @@ function addItemToCart() {
 
     if (existing) {
         existing.quantity += qty;
+        // Update discount if re-adding same item
+        existing.discountPerItem = discountPerItem;
     } else {
         cart.push({
             cartKey,
@@ -206,7 +227,8 @@ function addItemToCart() {
             sellingPrice,
             buyingPrice,
             stock: availableStock,
-            quantity: qty
+            quantity: qty,
+            discountPerItem
         });
     }
 
@@ -214,6 +236,8 @@ function addItemToCart() {
     document.getElementById('productSearch').value = '';
     document.getElementById('selectedProductId').value = '';
     document.getElementById('quantitySold').value = '';
+    document.getElementById('sellAtPrice').value = '';
+    document.getElementById('discountPreview').textContent = '';
     document.getElementById('stockInfo').textContent = '';
     hideVariantSelector();
     document.getElementById('categorySearch').value = '';
@@ -235,6 +259,10 @@ function clearCart() {
     renderCart();
     updatePreview();
     hideError();
+    const sellAt = document.getElementById('sellAtPrice');
+    if (sellAt) sellAt.value = '';
+    const preview = document.getElementById('discountPreview');
+    if (preview) preview.textContent = '';
 }
 
 function renderCart() {
@@ -245,12 +273,17 @@ function renderCart() {
     cartSection.style.display = 'block';
     cartBody.innerHTML = '';
     cart.forEach(item => {
-        const subtotal = item.quantity * item.sellingPrice;
+        const effectivePrice = item.sellingPrice - item.discountPerItem;
+        const subtotal = item.quantity * effectivePrice;
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td>${item.name}</td>
             <td>${item.quantity}</td>
             <td>KSh${item.sellingPrice.toFixed(2)}</td>
+            <td>KSh${effectivePrice.toFixed(2)}</td>
+            <td>${item.discountPerItem > 0
+                ? `<span style="color:#e74c3c;">-KSh${item.discountPerItem.toFixed(2)}</span>`
+                : '<span style="color:#7f8c8d;">None</span>'}</td>
             <td>KSh${subtotal.toFixed(2)}</td>
             <td><button type="button" class="danger"
                 onclick="removeFromCart('${item.cartKey}')">Remove</button></td>
@@ -261,13 +294,23 @@ function renderCart() {
 
 // ── PREVIEW ──
 function updatePreview() {
-    let totalRevenue = 0, totalProfit = 0;
+    let totalRevenue = 0, totalProfit = 0, totalDiscount = 0;
     cart.forEach(item => {
-        totalRevenue += item.quantity * item.sellingPrice;
-        totalProfit  += item.quantity * (item.sellingPrice - item.buyingPrice);
+        const itemDiscount = item.discountPerItem * item.quantity;
+        const effectivePrice = item.sellingPrice - item.discountPerItem;
+        totalRevenue  += item.quantity * effectivePrice;
+        totalProfit   += item.quantity * (effectivePrice - item.buyingPrice);
+        totalDiscount += itemDiscount;
     });
-    document.getElementById('previewRevenue').textContent = `KSh${totalRevenue.toFixed(2)}`;
-    document.getElementById('previewProfit').textContent  = `KSh${totalProfit.toFixed(2)}`;
+    document.getElementById('previewRevenue').textContent  = `KSh${totalRevenue.toFixed(2)}`;
+    document.getElementById('previewProfit').textContent   = `KSh${totalProfit.toFixed(2)}`;
+    const discountEl = document.getElementById('previewDiscount');
+    if (discountEl) {
+        discountEl.textContent = totalDiscount > 0
+            ? `KSh${totalDiscount.toFixed(2)}`
+            : 'None';
+        discountEl.style.color = totalDiscount > 0 ? '#e74c3c' : '#7f8c8d';
+    }
 }
 
 // ── PAYMENT METHOD ──
@@ -323,11 +366,13 @@ document.getElementById('saleForm').addEventListener('submit', async (e) => {
 
     try {
         for (const item of cart) {
+            const totalDiscount = (item.discountPerItem || 0) * item.quantity;
             const body = {
                 product_id:         item.productId,
                 quantity_sold:      item.quantity,
                 payment_method_id:  paymentMethodId,
-                paybill_id:         paybillId
+                paybill_id:         paybillId,
+                discount_amount:    totalDiscount
             };
             if (item.variantId) body.variant_id = item.variantId;
 
@@ -354,7 +399,45 @@ document.getElementById('saleForm').addEventListener('submit', async (e) => {
     }
 });
 
-// ── ERROR HELPERS ──
+// ── DISCOUNT PREVIEW ──
+document.addEventListener('DOMContentLoaded', () => {
+    const sellAtInput = document.getElementById('sellAtPrice');
+    if (sellAtInput) {
+        sellAtInput.addEventListener('input', () => {
+            const preview = document.getElementById('discountPreview');
+            const stockInfo = document.getElementById('stockInfo');
+            const sellAt = parseFloat(sellAtInput.value);
+            // Try to get current normal price from stockInfo or selected variant
+            const variantSelect = document.getElementById('variantSelect');
+            let normalPrice = null;
+            if (variantSelect && variantSelect.value) {
+                const vOpt = variantSelect.options[variantSelect.selectedIndex];
+                normalPrice = parseFloat(vOpt.dataset.sellingPrice);
+            } else {
+                const productId = parseInt(document.getElementById('selectedProductId').value);
+                if (productId) {
+                    const p = productsList.find(x => x.product_id === productId);
+                    if (p) normalPrice = parseFloat(p.selling_price);
+                }
+            }
+            if (!isNaN(sellAt) && normalPrice !== null) {
+                const diff = normalPrice - sellAt;
+                if (diff > 0) {
+                    preview.textContent = `Discount: KSh${diff.toFixed(2)} per item`;
+                    preview.style.color = '#e74c3c';
+                } else if (diff === 0) {
+                    preview.textContent = 'No discount applied.';
+                    preview.style.color = '#7f8c8d';
+                } else {
+                    preview.textContent = 'Sell at price is above normal price.';
+                    preview.style.color = '#e74c3c';
+                }
+            } else {
+                preview.textContent = '';
+            }
+        });
+    }
+});
 function showError(msg) {
     const el = document.getElementById('saleError');
     el.textContent = msg;

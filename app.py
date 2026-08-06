@@ -1,15 +1,34 @@
-from flask import Flask, jsonify, request, render_template, redirect, url_for, send_file
+from flask import Flask, jsonify, request, render_template, redirect, url_for, send_file, session
 from config import Config
 from models import db, Product, Sale, PaymentMethod, Paybill, ProductVariant
 from flask_migrate import Migrate
+from flask_bcrypt import Bcrypt
 from sqlalchemy import func
 from datetime import datetime, date
+from functools import wraps
 import io
 
 app = Flask(__name__)
 app.config.from_object(Config)
 db.init_app(app)
 migrate = Migrate(app, db)
+bcrypt = Bcrypt(app)
+
+# ─────────────────────────────────────────
+# AUTH HELPERS
+# ─────────────────────────────────────────
+def reports_auth_required(f):
+    """Decorator — redirects to password prompt if not authenticated."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not app.config.get('REPORTS_PASSWORD_HASH'):
+            # Auth not configured yet — pass through so the app still works
+            return f(*args, **kwargs)
+        if session.get('reports_authed'):
+            return f(*args, **kwargs)
+        # Store where they were trying to go, redirect to login
+        return redirect(url_for('reports_login_page', next=request.path))
+    return decorated
 
 # ─────────────────────────────────────────
 # HEALTH
@@ -195,9 +214,10 @@ def sales():
             selling_price = float(product.selling_price)
             buying_price  = float(product.buying_price)
 
-        total_revenue = quantity * selling_price
-        total_cost    = quantity * buying_price
-        profit        = total_revenue - total_cost
+        discount_amount = float(data.get('discount_amount', 0))
+        total_revenue   = (quantity * selling_price) - discount_amount
+        total_cost      = quantity * buying_price
+        profit          = total_revenue - total_cost
 
         new_sale = Sale(
             product_id=data['product_id'],
@@ -205,6 +225,7 @@ def sales():
             quantity_sold=quantity,
             selling_price_at_sale=selling_price,
             buying_price_at_sale=buying_price,
+            discount_amount=discount_amount,
             total_revenue=total_revenue,
             total_cost=total_cost,
             profit=profit,
@@ -293,7 +314,8 @@ def range_report():
         func.sum(Sale.total_cost).label('total_cost'),
         func.sum(Sale.profit).label('total_profit'),
         func.sum(Sale.quantity_sold).label('total_items_sold'),
-        func.count(Sale.sale_id).label('total_transactions')
+        func.count(Sale.sale_id).label('total_transactions'),
+        func.sum(Sale.discount_amount).label('total_discounts')
     ).filter(
         func.date(Sale.sale_date) >= start_date,
         func.date(Sale.sale_date) <= end_date
@@ -308,7 +330,8 @@ def range_report():
         Product.category,
         func.sum(Sale.total_revenue).label('revenue'),
         func.sum(Sale.profit).label('profit'),
-        func.sum(Sale.quantity_sold).label('items_sold')
+        func.sum(Sale.quantity_sold).label('items_sold'),
+        func.sum(Sale.discount_amount).label('discounts')
     ).join(Sale, Product.product_id == Sale.product_id).filter(
         func.date(Sale.sale_date) >= start_date,
         func.date(Sale.sale_date) <= end_date
@@ -317,7 +340,8 @@ def range_report():
     payment_breakdown = db.session.query(
         PaymentMethod.method_name,
         func.sum(Sale.total_revenue).label('revenue'),
-        func.count(Sale.sale_id).label('transactions')
+        func.count(Sale.sale_id).label('transactions'),
+        func.sum(Sale.discount_amount).label('discounts')
     ).join(Sale, PaymentMethod.payment_method_id == Sale.payment_method_id).filter(
         func.date(Sale.sale_date) >= start_date,
         func.date(Sale.sale_date) <= end_date
@@ -331,16 +355,19 @@ def range_report():
             'total_cost': float(totals.total_cost or 0),
             'total_profit': float(totals.total_profit or 0),
             'total_items_sold': int(totals.total_items_sold or 0),
-            'total_transactions': int(totals.total_transactions or 0)
+            'total_transactions': int(totals.total_transactions or 0),
+            'total_discounts': float(totals.total_discounts or 0)
         },
         'sales': [s.to_dict() for s in sales_in_range],
         'category_breakdown': [
-            {'category': c, 'revenue': float(r), 'profit': float(p), 'items_sold': int(i)}
-            for c, r, p, i in category_breakdown
+            {'category': c, 'revenue': float(r), 'profit': float(p),
+             'items_sold': int(i), 'discounts': float(d or 0)}
+            for c, r, p, i, d in category_breakdown
         ],
         'payment_breakdown': [
-            {'method': m, 'revenue': float(r), 'transactions': int(t)}
-            for m, r, t in payment_breakdown
+            {'method': m, 'revenue': float(r), 'transactions': int(t),
+             'discounts': float(d or 0)}
+            for m, r, t, d in payment_breakdown
         ]
     })
 
@@ -533,13 +560,14 @@ def daily_report():
     sales_today = Sale.query.filter(func.date(Sale.sale_date) == today).all()
     totals = db.session.query(
         func.sum(Sale.total_revenue), func.sum(Sale.total_cost),
-        func.sum(Sale.profit), func.sum(Sale.quantity_sold)
+        func.sum(Sale.profit), func.sum(Sale.quantity_sold),
+        func.sum(Sale.discount_amount)
     ).filter(func.date(Sale.sale_date) == today).first()
 
     payment_breakdown = db.session.query(
         PaymentMethod.method_name,
         func.sum(Sale.total_revenue), func.sum(Sale.profit),
-        func.count(Sale.sale_id)
+        func.count(Sale.sale_id), func.sum(Sale.discount_amount)
     ).join(Sale, PaymentMethod.payment_method_id == Sale.payment_method_id)\
      .filter(func.date(Sale.sale_date) == today)\
      .group_by(PaymentMethod.method_name).all()
@@ -550,12 +578,14 @@ def daily_report():
             'total_revenue': float(totals[0] or 0),
             'total_cost': float(totals[1] or 0),
             'total_profit': float(totals[2] or 0),
-            'total_items_sold': int(totals[3] or 0)
+            'total_items_sold': int(totals[3] or 0),
+            'total_discounts': float(totals[4] or 0)
         },
         'sales': [s.to_dict() for s in sales_today],
         'payment_breakdown': [
-            {'method': m, 'revenue': float(r), 'profit': float(p), 'transactions': int(c)}
-            for m, r, p, c in payment_breakdown
+            {'method': m, 'revenue': float(r), 'profit': float(p),
+             'transactions': int(c), 'discounts': float(d or 0)}
+            for m, r, p, c, d in payment_breakdown
         ]
     })
 
@@ -695,6 +725,86 @@ def delete_paybill(paybill_id):
 
 
 # ─────────────────────────────────────────
+# AUTH ROUTES
+# ─────────────────────────────────────────
+@app.route('/api/auth/login', methods=['POST'])
+def auth_login():
+    data = request.get_json()
+    password = (data or {}).get('password', '')
+    stored_hash = app.config.get('REPORTS_PASSWORD_HASH', '')
+
+    if not stored_hash:
+        return jsonify({'error': 'Auth not configured. Run setup_auth.py first.'}), 500
+
+    if bcrypt.check_password_hash(stored_hash, password):
+        session.permanent = True
+        session['reports_authed'] = True
+        return jsonify({'ok': True})
+
+    return jsonify({'error': 'Incorrect password.'}), 401
+
+
+@app.route('/api/auth/recover', methods=['POST'])
+def auth_recover():
+    data = request.get_json()
+    pin          = (data or {}).get('pin', '')
+    new_password = (data or {}).get('new_password', '')
+    stored_pin_hash = app.config.get('RECOVERY_PIN_HASH', '')
+
+    if not stored_pin_hash:
+        return jsonify({'error': 'Recovery PIN not configured. Run setup_auth.py first.'}), 500
+
+    if not bcrypt.check_password_hash(stored_pin_hash, pin):
+        return jsonify({'error': 'Incorrect recovery PIN.'}), 401
+
+    if len(new_password) < 6:
+        return jsonify({'error': 'New password must be at least 6 characters.'}), 400
+
+    # Write new hash to .env
+    new_hash = bcrypt.generate_password_hash(new_password).decode('utf-8')
+    _update_env('REPORTS_PASSWORD_HASH', new_hash)
+
+    # Reload config in memory
+    app.config['REPORTS_PASSWORD_HASH'] = new_hash
+
+    # Log them straight in
+    session.permanent = True
+    session['reports_authed'] = True
+
+    return jsonify({'ok': True})
+
+
+@app.route('/api/auth/logout', methods=['POST'])
+def auth_logout():
+    session.pop('reports_authed', None)
+    return jsonify({'ok': True})
+
+
+def _update_env(key, value):
+    """Update a single key in the .env file without touching any other lines."""
+    import os, re
+    env_path = os.path.join(os.path.dirname(__file__), '.env')
+    line = f'{key}={value}\n'
+
+    if not os.path.exists(env_path):
+        with open(env_path, 'w') as f:
+            f.write(line)
+        return
+
+    with open(env_path, 'r') as f:
+        content = f.read()
+
+    pattern = re.compile(rf'^{re.escape(key)}=.*$', re.MULTILINE)
+    if pattern.search(content):
+        content = pattern.sub(f'{key}={value}', content)
+    else:
+        content += ('\n' if not content.endswith('\n') else '') + line
+
+    with open(env_path, 'w') as f:
+        f.write(content)
+
+
+# ─────────────────────────────────────────
 # PAGE ROUTES
 # ─────────────────────────────────────────
 @app.route('/')
@@ -717,11 +827,18 @@ def edit_product_page(product_id):
 def record_sale_page():
     return render_template('record_sale.html')
 
+@app.route('/reports/login')
+def reports_login_page():
+    next_url = request.args.get('next', '/reports')
+    return render_template('reports_login.html', next_url=next_url)
+
 @app.route('/reports/daily')
+@reports_auth_required
 def daily_report_page():
     return render_template('daily_report.html')
 
 @app.route('/reports')
+@reports_auth_required
 def reports_page():
     return render_template('reports.html')
 

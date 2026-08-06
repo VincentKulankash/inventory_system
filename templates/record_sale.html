@@ -9,10 +9,9 @@
 
     <div class="form-group">
         <label for="categorySearch">Filter by Category</label>
-        <input type="text" id="categorySearch" list="categoryFilterOptions"
-               placeholder="Type a category to filter products..."
-               oninput="onCategoryFilter()">
-        <datalist id="categoryFilterOptions"></datalist>
+        <select id="categorySearch" onchange="onCategoryFilter()">
+            <option value="">-- All Categories --</option>
+        </select>
     </div>
 
     <div class="form-group">
@@ -40,6 +39,12 @@
     </div>
 
     <div class="form-group">
+        <label for="sellAtPrice">Sell At Price (KSh) <span class="stock-info">— leave blank for normal price</span></label>
+        <input type="number" id="sellAtPrice" min="0" step="0.01" placeholder="Enter discounted price if applicable">
+        <small id="discountPreview" class="stock-info"></small>
+    </div>
+
+    <div class="form-group">
         <button type="button" class="btn-primary" onclick="addItemToCart()">+ Add to Cart</button>
     </div>
 
@@ -51,7 +56,9 @@
                 <tr>
                     <th>Product</th>
                     <th>Qty</th>
-                    <th>Unit Price</th>
+                    <th>Normal Price</th>
+                    <th>Sell At</th>
+                    <th>Discount/item</th>
                     <th>Subtotal</th>
                     <th>Remove</th>
                 </tr>
