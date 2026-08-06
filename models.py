@@ -111,6 +111,7 @@ class Sale(db.Model):
     quantity_sold = db.Column(db.Integer, nullable=False)
     selling_price_at_sale = db.Column(db.Numeric(10, 2), nullable=False)
     buying_price_at_sale = db.Column(db.Numeric(10, 2), nullable=False)
+    discount_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     total_revenue = db.Column(db.Numeric(10, 2), nullable=False)
     total_cost = db.Column(db.Numeric(10, 2), nullable=False)
     profit = db.Column(db.Numeric(10, 2), nullable=False)
@@ -131,6 +132,7 @@ class Sale(db.Model):
             'quantity_sold': self.quantity_sold,
             'selling_price_at_sale': float(self.selling_price_at_sale),
             'buying_price_at_sale': float(self.buying_price_at_sale),
+            'discount_amount': float(self.discount_amount) if self.discount_amount else 0,
             'total_revenue': float(self.total_revenue),
             'total_cost': float(self.total_cost),
             'profit': float(self.profit),

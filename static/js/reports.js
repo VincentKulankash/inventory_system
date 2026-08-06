@@ -72,12 +72,22 @@ async function loadRangeReport() {
         document.getElementById('rangeRevenue').textContent = `KSh${data.summary.total_revenue.toFixed(2)}`;
         document.getElementById('rangeProfit').textContent = `KSh${data.summary.total_profit.toFixed(2)}`;
         document.getElementById('rangeTx').textContent = data.summary.total_transactions;
+        document.getElementById('rangeDiscounts').textContent =
+            `KSh${(data.summary.total_discounts || 0).toFixed(2)}`;
 
         const catBody = document.getElementById('rangeCategoryBody');
         catBody.innerHTML = '';
         data.category_breakdown.forEach(c => {
             const row = document.createElement('tr');
-            row.innerHTML = `<td>${c.category}</td><td>KSh${c.revenue.toFixed(2)}</td><td>KSh${c.profit.toFixed(2)}</td><td>${c.items_sold}</td>`;
+            row.innerHTML = `
+                <td>${c.category}</td>
+                <td>KSh${c.revenue.toFixed(2)}</td>
+                <td>KSh${c.profit.toFixed(2)}</td>
+                <td>${c.discounts > 0
+                    ? `<span style="color:#e74c3c;">KSh${c.discounts.toFixed(2)}</span>`
+                    : '<span style="color:#7f8c8d;">None</span>'}</td>
+                <td>${c.items_sold}</td>
+            `;
             catBody.appendChild(row);
         });
 
@@ -85,7 +95,14 @@ async function loadRangeReport() {
         payBody.innerHTML = '';
         data.payment_breakdown.forEach(p => {
             const row = document.createElement('tr');
-            row.innerHTML = `<td>${p.method}</td><td>KSh${p.revenue.toFixed(2)}</td><td>${p.transactions}</td>`;
+            row.innerHTML = `
+                <td>${p.method}</td>
+                <td>KSh${p.revenue.toFixed(2)}</td>
+                <td>${p.discounts > 0
+                    ? `<span style="color:#e74c3c;">KSh${p.discounts.toFixed(2)}</span>`
+                    : '<span style="color:#7f8c8d;">None</span>'}</td>
+                <td>${p.transactions}</td>
+            `;
             payBody.appendChild(row);
         });
 

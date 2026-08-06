@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+
+{% block title %}Reports — Sign In{% endblock %}
+
+{% block content %}
+<div style="max-width:420px; margin:4rem auto;">
+
+    <!-- ── Login card ── -->
+    <div id="loginCard" class="settings-section">
+        <h2 style="margin-bottom:0.25rem;">🔒 Reports Access</h2>
+        <p style="color:#7f8c8d; margin-bottom:1.5rem; font-size:0.9rem;">
+            Enter the reports password to continue.
+        </p>
+
+        <div class="form-group">
+            <label for="passwordInput">Password</label>
+            <input type="password" id="passwordInput" placeholder="Enter password"
+                   autofocus autocomplete="current-password">
+        </div>
+
+        <div id="loginError" style="display:none; color:#e74c3c;
+             margin-bottom:1rem; font-size:0.9rem; font-weight:600;"></div>
+
+        <div class="form-actions" style="margin-top:1rem;">
+            <button class="btn-primary" onclick="submitLogin()">Unlock Reports</button>
+        </div>
+
+        <p style="margin-top:1.5rem; font-size:0.85rem; color:#7f8c8d;">
+            Forgot your password?
+            <a href="#" onclick="showRecovery(); return false;"
+               style="color:#3498db;">Use recovery PIN</a>
+        </p>
+    </div>
+
+    <!-- ── Recovery card (hidden by default) ── -->
+    <div id="recoveryCard" class="settings-section" style="display:none;">
+        <h2 style="margin-bottom:0.25rem;">🔑 Password Recovery</h2>
+        <p style="color:#7f8c8d; margin-bottom:1.5rem; font-size:0.9rem;">
+            Enter your recovery PIN to set a new password.
+        </p>
+
+        <div class="form-group">
+            <label for="pinInput">Recovery PIN</label>
+            <input type="password" id="pinInput" placeholder="Enter PIN"
+                   autocomplete="off" inputmode="numeric">
+        </div>
+
+        <div class="form-group">
+            <label for="newPasswordInput">New Password</label>
+            <input type="password" id="newPasswordInput"
+                   placeholder="At least 6 characters" autocomplete="new-password">
+        </div>
+
+        <div class="form-group">
+            <label for="confirmPasswordInput">Confirm New Password</label>
+            <input type="password" id="confirmPasswordInput"
+                   placeholder="Repeat new password" autocomplete="new-password">
+        </div>
+
+        <div id="recoveryError" style="display:none; color:#e74c3c;
+             margin-bottom:1rem; font-size:0.9rem; font-weight:600;"></div>
+
+        <div class="form-actions" style="margin-top:1rem;">
+            <button class="btn-primary" onclick="submitRecovery()">Set New Password</button>
+            <button class="btn-secondary" onclick="showLogin()">Back</button>
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const NEXT = "{{ next_url | safe }}";
+
+// Allow Enter key to submit from any field
+document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const recovery = document.getElementById('recoveryCard');
+    if (recovery.style.display !== 'none') {
+        submitRecovery();
+    } else {
+        submitLogin();
+    }
+});
+
+function showRecovery() {
+    document.getElementById('loginCard').style.display = 'none';
+    document.getElementById('recoveryCard').style.display = 'block';
+    document.getElementById('pinInput').focus();
+}
+
+function showLogin() {
+    document.getElementById('recoveryCard').style.display = 'none';
+    document.getElementById('loginCard').style.display = 'block';
+    document.getElementById('passwordInput').focus();
+}
+
+async function submitLogin() {
+    const password = document.getElementById('passwordInput').value;
+    const errorEl  = document.getElementById('loginError');
+    errorEl.style.display = 'none';
+
+    if (!password) {
+        errorEl.textContent = 'Please enter a password.';
+        errorEl.style.display = 'block';
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password })
+        });
+        const data = await res.json();
+        if (res.ok) {
+            window.location.href = NEXT;
+        } else {
+            errorEl.textContent = data.error || 'Incorrect password.';
+            errorEl.style.display = 'block';
+            document.getElementById('passwordInput').select();
+        }
+    } catch {
+        errorEl.textContent = 'Could not connect. Please try again.';
+        errorEl.style.display = 'block';
+    }
+}
+
+async function submitRecovery() {
+    const pin         = document.getElementById('pinInput').value;
+    const newPassword = document.getElementById('newPasswordInput').value;
+    const confirm     = document.getElementById('confirmPasswordInput').value;
+    const errorEl     = document.getElementById('recoveryError');
+    errorEl.style.display = 'none';
+
+    if (!pin) {
+        errorEl.textContent = 'Please enter your recovery PIN.';
+        errorEl.style.display = 'block';
+        return;
+    }
+    if (newPassword.length < 6) {
+        errorEl.textContent = 'New password must be at least 6 characters.';
+        errorEl.style.display = 'block';
+        return;
+    }
+    if (newPassword !== confirm) {
+        errorEl.textContent = 'Passwords do not match.';
+        errorEl.style.display = 'block';
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/auth/recover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin, new_password: newPassword })
+        });
+        const data = await res.json();
+        if (res.ok) {
+            window.location.href = NEXT;
+        } else {
+            errorEl.textContent = data.error || 'Recovery failed.';
+            errorEl.style.display = 'block';
+        }
+    } catch {
+        errorEl.textContent = 'Could not connect. Please try again.';
+        errorEl.style.display = 'block';
+    }
+}
+</script>
+{% endblock %}

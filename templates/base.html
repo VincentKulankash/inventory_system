@@ -16,6 +16,10 @@
             <li><a href="{{ url_for('reports_page') }}">Reports</a></li>
             <li><a href="{{ url_for('daily_report_page') }}">Daily Report</a></li>
             <li><a href="{{ url_for('settings_page') }}">⚙️ Settings</a></li>
+            <li>
+                <a href="#" onclick="lockReports(); return false;"
+                   id="lockBtn" style="display:none;" title="Lock reports">🔒 Lock</a>
+            </li>
         </ul>
     </nav>
     <main class="container">
@@ -23,6 +27,21 @@
     </main>
     
     {% block scripts %}{% endblock %}
+<script>
+// Show the lock button only when on a reports page
+(function() {
+    const onReports = window.location.pathname.startsWith('/reports');
+    if (onReports) {
+        const btn = document.getElementById('lockBtn');
+        if (btn) btn.style.display = 'inline';
+    }
+})();
+
+async function lockReports() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    window.location.href = '/reports/login';
+}
+</script>
 </body>
 </html>
 

@@ -72,13 +72,16 @@ function onRestockProductChange() {
         product.variants.forEach(v => {
             const vOpt = document.createElement('option');
             vOpt.value = v.variant_id;
-            vOpt.textContent = `${v.label}  (Stock: ${v.quantity_in_stock})`;
-            vOpt.dataset.stock = v.quantity_in_stock;
+            vOpt.textContent = `${v.label}  (Stock: ${v.quantity_in_stock}  |  Selling: KSh${parseFloat(v.selling_price).toFixed(2)}  |  Buying: KSh${parseFloat(v.buying_price).toFixed(2)})`;
+            vOpt.dataset.stock        = v.quantity_in_stock;
+            vOpt.dataset.sellingPrice = v.selling_price;
+            vOpt.dataset.buyingPrice  = v.buying_price;
+            vOpt.dataset.label        = v.label;
             variantSelect.appendChild(vOpt);
         });
         variantGroup.style.display = 'block';
     } else {
-        hint.textContent = `Current stock: ${opt.dataset.stock} units`;
+        hint.textContent = `Current stock: ${opt.dataset.stock} units  |  Selling: KSh${parseFloat(product.selling_price).toFixed(2)}  |  Buying: KSh${parseFloat(product.buying_price).toFixed(2)}`;
         variantGroup.style.display = 'none';
     }
 }
@@ -87,7 +90,11 @@ function onRestockVariantChange() {
     const select = document.getElementById('restockVariantSelect');
     const opt = select.options[select.selectedIndex];
     const hint = document.getElementById('restockVariantCurrentStock');
-    hint.textContent = opt.value ? `Current stock: ${opt.dataset.stock} units` : '';
+    if (opt.value) {
+        hint.textContent = `${opt.dataset.label}  |  Current stock: ${opt.dataset.stock} units  |  Selling: KSh${parseFloat(opt.dataset.sellingPrice).toFixed(2)}  |  Buying: KSh${parseFloat(opt.dataset.buyingPrice).toFixed(2)}`;
+    } else {
+        hint.textContent = '';
+    }
 }
 
 async function submitRestock() {
@@ -212,16 +219,6 @@ function updatePriceStockVisibility(hasVariants) {
 }
 
 // ── VARIANTS ──
-async function loadVariants(productId) {
-    try {
-        const res = await fetch(`${API_BASE}/products/${productId}/variants`);
-        const variants = await res.json();
-        renderVariants(variants);
-        updatePriceStockVisibility(variants.length > 0);
-    } catch (err) {
-        console.error('Error loading variants:', err);
-    }
-}
 
 function renderVariants(variants) {
     const tbody = document.getElementById('variantsBody');
@@ -237,6 +234,7 @@ function renderVariants(variants) {
     variants.forEach(v => {
         const isLow = v.quantity_in_stock <= v.low_stock_threshold;
         const tr = document.createElement('tr');
+        tr.id = `variantRow-${v.variant_id}`;
         tr.innerHTML = `
             <td>${v.size || '—'}</td>
             <td>${v.color || '—'}</td>
@@ -247,6 +245,8 @@ function renderVariants(variants) {
             <td><span class="badge ${v.is_active ? 'in-stock' : 'low-stock'}">
                 ${v.is_active ? 'Active' : 'Discontinued'}</span></td>
             <td>
+                <button type="button" class="btn-edit-variant"
+                    onclick="startEditVariant(${v.variant_id})">Edit</button>
                 ${v.is_active
                     ? `<button type="button" class="btn-discontinue"
                          onclick="discontinueVariant(${v.variant_id})">Discontinue</button>`
@@ -257,6 +257,102 @@ function renderVariants(variants) {
         `;
         tbody.appendChild(tr);
     });
+}
+
+// ── INLINE VARIANT EDIT ──
+let variantEditCache = {};
+
+async function loadVariants(productId) {
+    try {
+        const res = await fetch(`${API_BASE}/products/${productId}/variants`);
+        const variants = await res.json();
+        variants.forEach(v => { variantEditCache[v.variant_id] = v; });
+        renderVariants(variants);
+        updatePriceStockVisibility(variants.length > 0);
+    } catch (err) {
+        console.error('Error loading variants:', err);
+    }
+}
+
+function startEditVariant(variantId) {
+    const v = variantEditCache[variantId];
+    if (!v) return;
+    const tr = document.getElementById(`variantRow-${variantId}`);
+    if (!tr) return;
+
+    tr.innerHTML = `
+        <td><input type="text" id="eSize-${variantId}" value="${v.size || ''}" placeholder="Size" style="width:80px;padding:4px;"></td>
+        <td><input type="text" id="eColor-${variantId}" value="${v.color || ''}" placeholder="Colour" style="width:80px;padding:4px;"></td>
+        <td><input type="text" id="eMaterial-${variantId}" value="${v.material || ''}" placeholder="Material" style="width:80px;padding:4px;"></td>
+        <td><input type="number" id="eBuy-${variantId}" value="${v.buying_price}" step="0.01" min="0" style="width:90px;padding:4px;"></td>
+        <td><input type="number" id="eSell-${variantId}" value="${v.selling_price}" step="0.01" min="0" style="width:90px;padding:4px;"></td>
+        <td><input type="number" id="eStock-${variantId}" value="${v.quantity_in_stock}" min="0" style="width:70px;padding:4px;"></td>
+        <td><span class="badge ${v.is_active ? 'in-stock' : 'low-stock'}">${v.is_active ? 'Active' : 'Discontinued'}</span></td>
+        <td>
+            <button type="button" class="btn-primary" style="padding:0.3rem 0.8rem;font-size:0.85rem;"
+                onclick="saveEditVariant(${variantId})">Save</button>
+            <button type="button" class="btn-secondary" style="padding:0.3rem 0.8rem;font-size:0.85rem;"
+                onclick="cancelEditVariant(${variantId})">Cancel</button>
+        </td>
+    `;
+}
+
+function cancelEditVariant(variantId) {
+    const productId = document.getElementById('productId').value;
+    loadVariants(productId);
+}
+
+async function saveEditVariant(variantId) {
+    const productId = document.getElementById('productId').value;
+    const errorEl = document.getElementById('variantError');
+    errorEl.style.display = 'none';
+
+    const buyingPrice  = parseFloat(document.getElementById(`eBuy-${variantId}`).value);
+    const sellingPrice = parseFloat(document.getElementById(`eSell-${variantId}`).value);
+    const stock        = parseInt(document.getElementById(`eStock-${variantId}`).value);
+
+    if (!buyingPrice || buyingPrice <= 0) {
+        errorEl.textContent = 'Buying price must be greater than 0.';
+        errorEl.style.display = 'block';
+        return;
+    }
+    if (!sellingPrice || sellingPrice <= 0) {
+        errorEl.textContent = 'Selling price must be greater than 0.';
+        errorEl.style.display = 'block';
+        return;
+    }
+    if (isNaN(stock) || stock < 0) {
+        errorEl.textContent = 'Stock must be 0 or more.';
+        errorEl.style.display = 'block';
+        return;
+    }
+
+    const payload = {
+        size:             document.getElementById(`eSize-${variantId}`).value.trim() || null,
+        color:            document.getElementById(`eColor-${variantId}`).value.trim() || null,
+        material:         document.getElementById(`eMaterial-${variantId}`).value.trim() || null,
+        buying_price:     buyingPrice,
+        selling_price:    sellingPrice,
+        quantity_in_stock: stock
+    };
+
+    try {
+        const res = await fetch(`${API_BASE}/variants/${variantId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        if (res.ok) {
+            loadVariants(productId);
+        } else {
+            errorEl.textContent = result.error || 'Failed to save variant.';
+            errorEl.style.display = 'block';
+        }
+    } catch (err) {
+        errorEl.textContent = 'Something went wrong. Please try again.';
+        errorEl.style.display = 'block';
+    }
 }
 
 async function addVariant() {
